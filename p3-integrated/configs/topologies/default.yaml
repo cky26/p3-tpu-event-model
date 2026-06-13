@@ -1,0 +1,98 @@
+# configs/topologies/default.yaml
+#
+# The on-chip topology for the default 256x256 BF16 accelerator.
+# Every number here was previously hardcoded in op_handlers.cpp.
+# Edit freely — no recompile needed.
+#
+# ASTRA-sim analogy:
+#   Links here = inter-chip links in ASTRA-sim's topology.txt
+#   Units here = NPU nodes in ASTRA-sim
+
+clock_ghz: 1.0
+
+model_sram:          true
+stage_double_buffer: true
+structural_k_tiling: false
+
+units:
+  - type:  systolic
+    name:  systolic
+    count: 2
+    params:
+      rows:                256
+      cols:                256
+      precision:           BF16
+      bidirectional:       true
+      d_head:              128
+      dataflow:            weight_stationary
+      weight_double_buffer: true
+
+  - type:  dma
+    name:  dma
+    count: 1
+
+  - type:  vector
+    name:  vector_core
+    count: 3
+    params:
+      simd_width:  64
+      exp_latency: 4
+
+  - type:  access
+    name:  access_core
+    count: 1
+    params:
+      bandwidth: 64
+
+links:
+  # ── Off-chip: HBM → DMA ────────────────────────────────────────────────
+  # Change bandwidth_tb_s here to model HBM2e, HBM3, LPDDR5X, etc.
+  - src:             HBM
+    dst:             dma
+    bandwidth_tb_s:  2.0          # 2 TB/s (TPUv4-class)
+    latency_cycles:  200
+    pipelined:       true
+
+  # ── On-chip: DMA → IBUF (wide operand staging bus) ────────────────────
+  # bandwidth = array_rows × dtype_bytes = 256 × 2 = 512 B/cyc
+  - src:                        dma
+    dst:                        ibuf
+    bandwidth_bytes_per_cycle:  512
+
+  # ── IBUF → Systolic (same wide bus) ────────────────────────────────────
+  - src:                        ibuf
+    dst:                        systolic
+    bandwidth_bytes_per_cycle:  512
+
+  # ── Systolic → OBUF (result bus, cols wide) ────────────────────────────
+  - src:                        systolic
+    dst:                        obuf
+    bandwidth_bytes_per_cycle:  512
+
+  # ── OBUF ↔ Access core (transpose, scatter-gather, SRAM copy) ──────────
+  # bandwidth = access_core.bandwidth × dtype_bytes = 64 × 2 = 128 B/cyc
+  - src:                        obuf
+    dst:                        access_core
+    bandwidth_bytes_per_cycle:  128
+
+  - src:                        access_core
+    dst:                        ibuf
+    bandwidth_bytes_per_cycle:  128
+
+  # ── OBUF ↔ Vector core (elementwise, reduction, softmax) ───────────────
+  # bandwidth = simd_width × dtype_bytes = 64 × 2 = 128 B/cyc
+  - src:                        obuf
+    dst:                        vector_core
+    bandwidth_bytes_per_cycle:  128
+
+  - src:                        vector_core
+    dst:                        obuf
+    bandwidth_bytes_per_cycle:  128
+
+# ── Multi-chip stub (ASTRA-sim 2.0 inspired, not yet simulated) ──────────
+# Uncomment to describe an inter-chip topology for future extension.
+# multi_chip:
+#   chip_count:     1
+#   topology:       ring          # ring | mesh | torus | fully_connected
+#   bandwidth_gb_s: 0
+#   latency_us:     0

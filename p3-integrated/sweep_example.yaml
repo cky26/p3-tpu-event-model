@@ -1,0 +1,18 @@
+# sweep_example.yaml — in-process hardware config sweep
+#
+# Run with:
+#   ./build/apps/sim_main --sweep sweep_example.yaml
+#
+# The schedule is built ONCE (against the first config), then
+# Simulation::reconfigure() is called for each subsequent config.
+# For full LLaMA-3-8B this saves ~400s × (N-1) vs the old subprocess approach.
+
+workload_flag: "--llama-workload"
+workload_path: "workloads/llama_prefill_decode_8B.yaml"
+output_csv:    "sweep_results.csv"
+no_trace:      true
+
+configs:
+  - configs/edge_dev.yaml          # mobile SoC
+  - configs/default.yaml           # 256×256 baseline
+  - configs/datacenter.yaml        # H100-class

@@ -1,0 +1,77 @@
+# configs/topologies/edge.yaml
+# Mobile / edge SoC topology (Apple M-class / Snapdragon NPU).
+# Narrow buses, LPDDR5X unified memory, small arrays.
+
+clock_ghz: 1.5
+
+model_sram:          true
+stage_double_buffer: true
+structural_k_tiling: false
+
+units:
+  - type:  systolic
+    name:  systolic
+    count: 1
+    params:
+      rows: 32
+      cols: 32
+      precision: BF16
+      bidirectional: false
+      d_head: 128
+      dataflow: weight_stationary
+      weight_double_buffer: true
+
+  - type:  dma
+    name:  dma
+    count: 1
+
+  - type:  vector
+    name:  vector_core
+    count: 2
+    params:
+      simd_width:  16
+      exp_latency: 8
+
+  - type:  access
+    name:  access_core
+    count: 1
+    params:
+      bandwidth: 16
+
+links:
+  # LPDDR5X unified memory (~100 GB/s = 0.10 TB/s)
+  - src:            HBM
+    dst:            dma
+    bandwidth_tb_s: 0.10
+    latency_cycles: 60          # ~40 ns × 1.5 GHz (LPDDR lower latency)
+    pipelined:      true
+
+  # Narrow on-chip buses: 32 rows × 2 B = 64 B/cyc
+  - src:                       dma
+    dst:                       ibuf
+    bandwidth_bytes_per_cycle: 64
+
+  - src:                       ibuf
+    dst:                       systolic
+    bandwidth_bytes_per_cycle: 64
+
+  - src:                       systolic
+    dst:                       obuf
+    bandwidth_bytes_per_cycle: 64
+
+  # Narrow access/vector buses: 16 × 2 = 32 B/cyc
+  - src:                       obuf
+    dst:                       access_core
+    bandwidth_bytes_per_cycle: 32
+
+  - src:                       access_core
+    dst:                       ibuf
+    bandwidth_bytes_per_cycle: 32
+
+  - src:                       obuf
+    dst:                       vector_core
+    bandwidth_bytes_per_cycle: 32
+
+  - src:                       vector_core
+    dst:                       obuf
+    bandwidth_bytes_per_cycle: 32

@@ -1,0 +1,92 @@
+# configs/topologies/custom_rewired.yaml
+#
+# This example shows what "reconfigure connections any way you like" means.
+# It models a HYPOTHETICAL accelerator with:
+#   - A scratchpad L2 cache inserted between HBM and DMA (lower HBM latency)
+#   - A direct systolic→vector bypass (skip OBUF for elementwise ops)
+#   - Two independent memory channels (HBM_A for weights, HBM_B for KV cache)
+#   - A larger access core bus (scatter-gather bottleneck removed)
+#
+# None of these are possible with ArchConfig alone — they require the
+# connection graph in TopologySpec.
+
+clock_ghz: 1.5
+
+model_sram:          true
+stage_double_buffer: true
+structural_k_tiling: false
+
+units:
+  - type:  systolic
+    name:  systolic
+    count: 2
+    params: { rows: 256, cols: 256, precision: BF16, d_head: 128 }
+
+  - type:  dma
+    name:  dma
+    count: 2      # two independent DMA engines (weight channel + KV channel)
+
+  - type:  vector
+    name:  vector_core
+    count: 4
+    params: { simd_width: 128, exp_latency: 4 }
+
+  - type:  access
+    name:  access_core
+    count: 2
+    params: { bandwidth: 256 }    # 4× wider than default
+
+links:
+  # ── Memory channel A: weights (higher bandwidth, higher latency) ──────
+  - src:            HBM
+    dst:            dma
+    bandwidth_tb_s: 3.0
+    latency_cycles: 120           # L2 scratchpad absorbs some latency
+    pipelined:      true
+
+  # ── On-chip: staging bus ──────────────────────────────────────────────
+  - src:                       dma
+    dst:                       ibuf
+    bandwidth_bytes_per_cycle: 512
+
+  - src:                       ibuf
+    dst:                       systolic
+    bandwidth_bytes_per_cycle: 512
+
+  - src:                       systolic
+    dst:                       obuf
+    bandwidth_bytes_per_cycle: 512
+
+  # ── DIRECT systolic → vector bypass (skip OBUF round-trip) ───────────
+  # In default topology: systolic → obuf → vector_core (two hops, latency)
+  # Here: systolic → vector_core directly (one hop, zero latency, 256 B/cyc)
+  # This models a register-file bypass in the datapath.
+  - src:                       systolic
+    dst:                       vector_core
+    bandwidth_bytes_per_cycle: 512
+    latency_cycles:            0
+
+  # ── Standard OBUF ↔ vector_core path still available ─────────────────
+  - src:                       obuf
+    dst:                       vector_core
+    bandwidth_bytes_per_cycle: 256
+
+  - src:                       vector_core
+    dst:                       obuf
+    bandwidth_bytes_per_cycle: 256
+
+  # ── Wider access core buses ───────────────────────────────────────────
+  - src:                       obuf
+    dst:                       access_core
+    bandwidth_bytes_per_cycle: 512   # 4× default
+
+  - src:                       access_core
+    dst:                       ibuf
+    bandwidth_bytes_per_cycle: 512
+
+# ── Multi-chip: 4-chip fully-connected (e.g. TPU pod slice) ─────────────
+multi_chip:
+  chip_count:     4
+  topology:       fully_connected
+  bandwidth_gb_s: 600
+  latency_us:     0.5

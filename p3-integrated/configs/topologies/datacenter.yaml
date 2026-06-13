@@ -1,0 +1,84 @@
+# configs/topologies/datacenter.yaml
+# H100-class datacenter accelerator topology.
+# Wider buses, more units, HBM3 bandwidth.
+
+clock_ghz: 2.0
+
+model_sram:          true
+stage_double_buffer: true
+structural_k_tiling: false
+
+units:
+  - type:  systolic
+    name:  systolic
+    count: 4
+    params:
+      rows: 256
+      cols: 256
+      precision: BF16
+      bidirectional: false
+      d_head: 128
+      dataflow: weight_stationary
+      weight_double_buffer: true
+
+  - type:  dma
+    name:  dma
+    count: 2
+
+  - type:  vector
+    name:  vector_core
+    count: 6
+    params:
+      simd_width:  128
+      exp_latency: 4
+
+  - type:  access
+    name:  access_core
+    count: 2
+    params:
+      bandwidth: 128
+
+links:
+  # HBM3: 3.35 TB/s
+  - src:            HBM
+    dst:            dma
+    bandwidth_tb_s: 3.35
+    latency_cycles: 300
+    pipelined:      true
+
+  # Wider operand bus (256 rows × 2 B = 512 B/cyc per channel, 2 channels)
+  - src:                       dma
+    dst:                       ibuf
+    bandwidth_bytes_per_cycle: 1024
+
+  - src:                       ibuf
+    dst:                       systolic
+    bandwidth_bytes_per_cycle: 1024
+
+  - src:                       systolic
+    dst:                       obuf
+    bandwidth_bytes_per_cycle: 1024
+
+  # Wider access/vector buses
+  - src:                       obuf
+    dst:                       access_core
+    bandwidth_bytes_per_cycle: 256
+
+  - src:                       access_core
+    dst:                       ibuf
+    bandwidth_bytes_per_cycle: 256
+
+  - src:                       obuf
+    dst:                       vector_core
+    bandwidth_bytes_per_cycle: 256
+
+  - src:                       vector_core
+    dst:                       obuf
+    bandwidth_bytes_per_cycle: 256
+
+# Multi-chip: 8-chip ring (e.g. HGX H100 8-GPU node via NVLink)
+multi_chip:
+  chip_count:     8
+  topology:       ring
+  bandwidth_gb_s: 900       # NVLink 4.0 per-GPU aggregate ~900 GB/s
+  latency_us:     2.0
